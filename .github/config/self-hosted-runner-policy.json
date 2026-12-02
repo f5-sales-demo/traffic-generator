@@ -503,10 +503,12 @@
         },
         "create-release": {
           "runs_on": "macos-15",
+          "runs_on_alternatives": ["macos-26", "xcode-27", "macos-26-intel"],
           "reason": "immutable release assembly verifies signed Apple assets on native macOS"
         },
         "update-homebrew": {
           "runs_on": "macos-15",
+          "runs_on_alternatives": ["macos-26", "xcode-27", "macos-26-intel"],
           "reason": "Homebrew cask publication verifies signed Apple release assets on macOS"
         },
         "verify-macos-pkg": {
