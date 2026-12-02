@@ -19,6 +19,8 @@ RUNNER_IMAGE_PREFIX = r"ghcr\.io/f5-sales-demo/self-hosted-runner@sha256:"
 IMAGE_DIGEST_RE = re.compile(RUNNER_IMAGE_PREFIX + r"[0-9a-f]{64}")
 CLOUD_MACHINE_RE = re.compile(r"(?:Standard_[A-Za-z0-9_]+|[a-z][a-z0-9]*[.][a-z0-9]+)")
 SAFE_RUNNER_LABEL_RE = re.compile(r"[a-z0-9][a-z0-9.-]*")
+MACOS_LABEL_PATTERN = r"macos-(?:latest|[0-9]+)(?:-intel)?"
+MACOS_RUNNER_LABEL_RE = re.compile(MACOS_LABEL_PATTERN + r"|xcode-[0-9]+")
 CANONICAL_REPOSITORY_LABEL = "${{ github.event.repository.name }}"
 PULL_REQUEST_EVENT = "github.event_name == 'pull_request' && "
 PULL_REQUEST_HEAD_REPO = "github.event.pull_request.head.repo.full_name"
@@ -949,6 +951,29 @@ def exception_for(exceptions, relative, job_id):
     return workflow.get(job_id)
 
 
+def is_macos_runner_label(value):
+    """Recognize a scalar native Mac label without accepting expressions."""
+    return isinstance(value, str) and MACOS_RUNNER_LABEL_RE.fullmatch(value) is not None
+
+
+def hosted_macos_alternatives(exception):
+    """Accept only explicit scalar Mac labels for a governed rolling migration."""
+    if not isinstance(exception, dict) or "runs_on_alternatives" not in exception:
+        return []
+    primary = exception.get("runs_on")
+    alternatives = exception["runs_on_alternatives"]
+    if (
+        not is_macos_runner_label(primary)
+        or not isinstance(alternatives, list)
+        or not alternatives
+        or any(not is_macos_runner_label(label) for label in alternatives)
+        or len(set(alternatives)) != len(alternatives)
+        or primary in alternatives
+    ):
+        raise AuditError("invalid macOS runner alternatives")
+    return alternatives
+
+
 def trigger_names(workflow):
     value = workflow_on(workflow)
     if isinstance(value, str):
@@ -1114,12 +1139,17 @@ def audit_job(  # noqa: PLR0917
     if exception is not None:
         allowed = exception.get("runs_on") if isinstance(exception, dict) else None
         resolved_runs_on = canonical_route_label(runs_on, repository)
+        try:
+            alternatives = hosted_macos_alternatives(exception)
+        except AuditError as exc:
+            errors.append(f"{relative}/{job_id}: {exc}")
+            alternatives = []
         if allowed == "matrix":
             if not isinstance(runs_on, str) or "matrix." not in runs_on:
                 errors.append(
                     f"{relative}/{job_id}: hosted exception requires matrix runs-on",
                 )
-        elif resolved_runs_on != allowed:
+        elif resolved_runs_on != allowed and resolved_runs_on not in alternatives:
             errors.append(
                 f"{relative}/{job_id}: hosted runs-on {runs_on!r} does not match {allowed!r}",
             )

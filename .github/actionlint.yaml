@@ -57,6 +57,8 @@ self-hosted-runner:
     - vscode-xcsh
     - was
     - webapp-api-protection
+    # Supported hosted Apple image missing from actionlint's built-in catalog.
+    - xcode-27
     - xcsh
     - xcsh-action
     - xcsh-chrome-extension
