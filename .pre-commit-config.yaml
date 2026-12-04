@@ -141,10 +141,10 @@ repos:
         types: [markdown]
 
   # ===========================================================================
-  # Shell formatting — pinned to Super-Linter's SHELL_SHFMT v3.13.1.
+  # Shell formatting — pinned to the native CI shfmt v3.15.0 gate.
   # The local Python hook installs the mirror's checksum-verified binary without
   # requiring a global shfmt. Keeping the dependency under repo: local prevents
-  # pre-commit.ci's weekly autoupdater from advancing it ahead of Super-Linter.
+  # pre-commit.ci's weekly autoupdater from advancing it ahead of the native CI gate.
   # ===========================================================================
   - repo: local
     hooks:
@@ -153,7 +153,7 @@ repos:
         entry: shfmt
         language: python
         additional_dependencies:
-          - git+https://github.com/scop/pre-commit-shfmt@05c1426671b9237fb5e1444dd63aa5731bec0dfb # v3.13.1-1
+          - git+https://github.com/scop/pre-commit-shfmt@f610ff2b04f2e83e576ee003a985cff981e338fe # v3.15.0-1
         args: ["--write", "--indent", "2"]
         types: [shell]
         exclude_types: [csh, tcsh]
@@ -225,7 +225,7 @@ repos:
         # Filter generated artifacts, translation docs, and source catalogs
         # here so generated identifiers and foreign-language words never reach
         # codespell. See issues #579, #934, and #1234.
-        exclude: ^(dist/|build/|release/|vendor/|docs/(ar|de|es|fr|hi|it|ja|ko|pt-br|th|zh-cn|zh-tw)/|README\.(ar|de|es|fr|hi|it|ja|ko|pt-br|th|zh-cn|zh-tw)\.md$|src/i18n/.*translations|research/benchmarks/uat-matrix/corpora/i18n\.yaml$)
+        exclude: ^(([^/]+/)*(dist|build|release|vendor)/|docs/(ar|de|es|fr|hi|it|ja|ko|pt-br|th|zh-cn|zh-tw)/|README\.(ar|de|es|fr|hi|it|ja|ko|pt-br|th|zh-cn|zh-tw)\.md$|src/i18n/.*translations|research/benchmarks/uat-matrix/corpora/i18n\.yaml$)
 
   # ===========================================================================
   # EditorConfig conformance — config: .editorconfig-checker.json
