@@ -26,7 +26,7 @@ jobs:
       # Certificate Management uses scoped lifecycle navigation, TOCs, and session personalization.
       # Ansible requires the English publication profile and LLM options.
       builder-image: >-
-        ${{ github.repository == 'f5-sales-demo/ansible' && 'ghcr.io/f5-sales-demo/docs-builder@sha256:420b4b705f59dda93492d151f65a3f83135517eeac61cbc75c1dbe950f46625f'
+        ${{ github.repository == 'f5-sales-demo/ansible' && 'ghcr.io/f5-sales-demo/docs-builder@sha256:76f06704bfa085e5c97db1d8cb0bbc79925b33861273739b671d0eccf9d69619'
         || github.repository == 'f5-sales-demo/certificate-management' && 'ghcr.io/f5-sales-demo/docs-builder:latest'
         || 'ghcr.io/f5-sales-demo/docs-builder@sha256:8fcc5e4171f6b4cb44133e44619aaca352d168b5a34e0c95a5715041d721bcda' }}
       docs-title: ${{ github.repository == 'f5-sales-demo/certificate-management' && 'Certificate Management' || '' }}
