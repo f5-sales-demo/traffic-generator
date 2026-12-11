@@ -219,6 +219,8 @@ MANAGED_ARC_COHORT = frozenset(
         "client-side-defense",
         "custom-responses",
         "prompt-charity",
+        "ansible",
+        "order-of-operations",
         "ddos",
         "demo-resource-template",
         "demo-resources",
@@ -595,7 +597,8 @@ def strict_object(value, allowed, context):
 def governed_repositories(path):
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-        repos = raw["repo_classes"]["repos"]
+        repo_classes = raw["repo_classes"]
+        repos = repo_classes["repos"]
     except Exception as exc:
         raise PolicyError(f"cannot read governance inventory {path}: {exc}") from exc
     valid_mapping = isinstance(repos, dict) and bool(repos)
@@ -607,7 +610,18 @@ def governed_repositories(path):
         raise PolicyError(
             "governance repo_classes.repos must be a non-empty string mapping",
         )
-    return {f"f5-sales-demo/{name}" for name in repos}
+    classification_only = "self-hosted-runner"
+    if classification_only in repos:
+        classes = repo_classes.get("classes")
+        developer = classes.get("developer") if isinstance(classes, dict) else None
+        if (
+            repos[classification_only] != "developer"
+            or not isinstance(developer, dict)
+            or developer.get("authority") != "delegate"
+            or developer.get("delegate_to") != "claude-code|codex"
+        ):
+            raise PolicyError("self-hosted-runner requires developer delegation")
+    return {f"f5-sales-demo/{name}" for name in repos if name != classification_only}
 
 
 # pylint: disable-next=too-many-locals

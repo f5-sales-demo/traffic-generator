@@ -16,7 +16,8 @@
       ".gitignore",
       ".pre-commit-config.yaml",
       ".github/workflows/antigravity-review.yml",
-      "scripts/lint-mdx-prose.sh"
+      "scripts/lint-mdx-prose.sh",
+      "README.md"
     ],
     "xcsh-action": ["README.md"],
     "terraform-provider-xcsh": [".github/workflows/translation-audit.yml", "scripts/locale-lint.sh"],
@@ -206,6 +207,7 @@
     },
     "repos": {
       "administration": "content",
+      "ansible": "content",
       "api-protection": "content",
       "api-specs": "developer",
       "blindfold-contract": "developer",
@@ -234,7 +236,9 @@
       "multi-cloud-networking": "content",
       "nginx": "content",
       "observability": "content",
+      "order-of-operations": "content",
       "origin-server": "content",
+      "self-hosted-runner": "developer",
       "starlight-llms-txt": "developer",
       "starlight-mega-menu": "developer",
       "statistics": "content",
