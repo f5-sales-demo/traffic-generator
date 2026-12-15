@@ -96,6 +96,89 @@ CANONICAL_SUPER_LINTER_INPUTS = {
     "container_build_runner_label": "${{ github.repository == 'f5-sales-demo/xcsh' && 'xcsh-container-build' || 'managed-container-build' }}",
 }
 XCSH_REPOSITORY = "f5-sales-demo/xcsh"
+XCSH_ARM64_SIGNING_WORKFLOW = ".github/workflows/macos-release-signing.yml"
+XCSH_ARM64_SIGNING_ROUTE = {
+    "group": "xcsh-imac-release",
+    "labels": "xcsh-imac-release-arm64",
+}
+XCSH_ARM64_SIGNING_GUARD = (
+    "${{ inputs.release_arch == 'arm64' && "
+    "github.repository == 'f5-sales-demo/xcsh' && "
+    "((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || "
+    "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) }}"
+)
+XCSH_INTEL_SIGNING_JOB = (XCSH_ARM64_SIGNING_WORKFLOW, "sign-intel")
+XCSH_INTEL_SIGNING_GUARD = XCSH_ARM64_SIGNING_GUARD.replace(
+    "inputs.release_arch == 'arm64'", "inputs.release_arch == 'x64'", 1
+)
+XCSH_INTEL_SIGNING_ROUTE = (
+    "${{ inputs.intel_on_imac && "
+    """fromJSON('{"group":"xcsh-imac-release","labels":"xcsh-imac-release-arm64"}') """
+    "|| 'macos-26-intel' }}"
+)
+XCSH_ARM64_VERIFY_WORKFLOW = ".github/workflows/macos-release-verification.yml"
+XCSH_X64_CI_WORKFLOW = ".github/workflows/macos-x64-ci.yml"
+XCSH_X64_ROUTE = {"group": "xcsh-imac-x64", "labels": "xcsh-imac-x64"}
+XCSH_ARM64_VERIFY_GUARD = (
+    "${{ github.repository == 'f5-sales-demo/xcsh' && "
+    "((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && "
+    "startsWith(github.workflow_ref, 'f5-sales-demo/xcsh/.github/workflows/ci.yml@refs/tags/v')) || "
+    "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && "
+    "((inputs.rehearsal && github.workflow_ref == "
+    "'f5-sales-demo/xcsh/.github/workflows/macos-release-rehearsal.yml@refs/heads/main') || "
+    "(!inputs.rehearsal && github.workflow_ref == "
+    "'f5-sales-demo/xcsh/.github/workflows/release-github-backfill.yml@refs/heads/main')))) }}"
+)
+XCSH_X64_CI_GUARD = (
+    "${{ github.repository == 'f5-sales-demo/xcsh' && github.ref == 'refs/heads/main' && "
+    "vars.XCSH_ROSETTA_X64_CI == 'true' && "
+    "((inputs.suite == 'image' && github.workflow_ref == "
+    "'f5-sales-demo/xcsh/.github/workflows/ci.yml@refs/heads/main' && "
+    "(github.event_name == 'push' || github.event_name == 'workflow_dispatch')) || "
+    "(inputs.suite == 'zig' && github.workflow_ref == "
+    "'f5-sales-demo/xcsh/.github/workflows/zig-cache-prime.yml@refs/heads/main' && "
+    "(github.event_name == 'push' || github.event_name == 'schedule' || "
+    "github.event_name == 'workflow_dispatch'))) }}"
+)
+XCSH_X64_TRUSTED_IMAGE_GUARD = (
+    "${{ github.repository == 'f5-sales-demo/xcsh' && "
+    "vars.XCSH_ROSETTA_X64_CI == 'true' && "
+    "((inputs.suite == 'image' && "
+    "startsWith(github.workflow_ref, 'f5-sales-demo/xcsh/.github/workflows/ci.yml@') && "
+    "(github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && "
+    "(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) || "
+    "(github.event_name == 'pull_request' && "
+    "github.event.pull_request.head.repo.full_name == github.repository))) || "
+    "(inputs.suite == 'zig' && github.ref == 'refs/heads/main' && "
+    "github.workflow_ref == 'f5-sales-demo/xcsh/.github/workflows/zig-cache-prime.yml@refs/heads/main' && "
+    "(github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))) }}"
+)
+XCSH_ARM64_MDM_LABEL = "xcsh-imac-arm64"
+XCSH_ARM64_MDM_RELEASE = (".github/workflows/ci.yml", "verify-macos-pkg")
+XCSH_ARM64_MDM_QUALIFICATION = (
+    ".github/workflows/mdm-package-qualification.yml",
+    "verify-arm64-package",
+)
+XCSH_ARM64_MDM_JOBS = {XCSH_ARM64_MDM_RELEASE, XCSH_ARM64_MDM_QUALIFICATION}
+XCSH_ARM64_MDM_RELEASE_ROUTE = (
+    "${{ matrix.arch == 'arm64' && github.repository == 'f5-sales-demo/xcsh' && "
+    "'xcsh-imac-arm64' || matrix.os }}"
+)
+XCSH_ARM64_MDM_RELEASE_GUARD = (
+    "github.repository == 'f5-sales-demo/xcsh' && github.event_name == 'push' && "
+    "startsWith(github.ref, 'refs/tags/v')"
+)
+XCSH_ARM64_MDM_QUALIFICATION_GUARD = (
+    "github.repository == 'f5-sales-demo/xcsh' && "
+    "github.event.pull_request.head.repo.full_name == github.repository"
+)
+XCSH_RESTRICTED_MAC_JOBS = {
+    XCSH_INTEL_SIGNING_JOB,
+    *XCSH_ARM64_MDM_JOBS,
+    (XCSH_ARM64_SIGNING_WORKFLOW, "sign-arm64"),
+    (XCSH_ARM64_VERIFY_WORKFLOW, "verify"),
+    (XCSH_X64_CI_WORKFLOW, "run"),
+}
 XCSH_COMPUTE_WORKFLOW = ".github/workflows/compute-benchmark.yml"
 XCSH_MANUAL_COMPUTE_ROUTE_EXPRESSION = "${{ needs.prepare.outputs.runner_label }}"
 XCSH_MANUAL_COMPUTE_ROUTE_LABELS = {
@@ -341,6 +424,29 @@ ARC_SHARED_CONTRACTS = (
         },
     ),
 )
+XCSH_ARM64_CONTAINER_LABEL = "xcsh-container-build-arm64"
+XCSH_ARM64_CONTAINER_PROFILE = "container-build-arm64"
+XCSH_ARM64_CONTAINER_SCALE_SET = {
+    "label": XCSH_ARM64_CONTAINER_LABEL,
+    "profile": "container-build",
+    "image": "ghcr.io/f5-sales-demo/self-hosted-runner@sha256:ea973bbd064fe2331664a6f8e3d4bb3edd8b28793b39d08fbe51db247d9f61fb",
+}
+XCSH_ARM64_CONTAINER_WORKFLOW = ".github/workflows/container.yml"
+XCSH_ARM64_CONTAINER_GUARDS = {
+    (XCSH_REPOSITORY, XCSH_ARM64_CONTAINER_WORKFLOW, "container-build-arm64"): (
+        "github.event_name == 'workflow_dispatch' || "
+        "(github.event_name == 'push' && "
+        "(github.ref == format('refs/heads/{0}', github.event.repository.default_branch) "
+        "|| startsWith(github.ref, 'refs/tags/v'))) || "
+        "(github.event_name == 'pull_request' && "
+        "github.event.pull_request.head.repo.full_name == github.repository)"
+    ),
+    (
+        XCSH_REPOSITORY,
+        XCSH_ARM64_CONTAINER_WORKFLOW,
+        "publish-ghcr-arm64",
+    ): "startsWith(github.ref, 'refs/tags/v')",
+}
 XCSH_CANDIDATE_SCALE_SETS = {
     "compute-16-vcpu-candidate": {
         "label": "xcsh-compute-16-vcpu-candidate",
@@ -395,6 +501,7 @@ RESERVED_ARC_LABELS = frozenset(
         PROVIDER_TOOLCHAIN_CANARY_LABEL,
         "terraform-provider-xcsh-32vcpu-candidate",
         "xcsh-container-build",
+        XCSH_ARM64_CONTAINER_LABEL,
         "xcsh-compute",
         "xcsh-compute-16-vcpu-candidate",
         "xcsh-compute-f32-candidate",
@@ -414,6 +521,11 @@ def expected_arc_scale_sets(repository):
 def arc_scale_sets_match_contract(repository, scale_sets):
     """Accept the stable contract or xcsh's exact temporary benchmark extension."""
     expected = expected_arc_scale_sets(repository)
+    if repository == XCSH_REPOSITORY and XCSH_ARM64_CONTAINER_PROFILE in scale_sets:
+        scale_sets = scale_sets.copy()
+        arm64_scale_set = scale_sets.pop(XCSH_ARM64_CONTAINER_PROFILE)
+        if arm64_scale_set != XCSH_ARM64_CONTAINER_SCALE_SET:
+            return False
     if scale_sets == expected:
         return True
     if expected is None:
@@ -452,7 +564,18 @@ def arc_scale_sets_match_contract(repository, scale_sets):
 
 
 def validate_xcsh_candidate_grants(repository, scale_sets, restricted_routes):
-    """Require the exact manual-job grant set for each xcsh candidate label."""
+    """Require exact grants for scoped xcsh runner labels."""
+    if repository == XCSH_REPOSITORY and XCSH_ARM64_CONTAINER_PROFILE in scale_sets:
+        grants = (restricted_routes or {}).get(XCSH_ARM64_CONTAINER_LABEL, [])
+        actual = {
+            (grant.get("repository"), grant.get("workflow"), grant.get("job"))
+            for grant in grants
+            if isinstance(grant, dict)
+        }
+        if actual != set(XCSH_ARM64_CONTAINER_GUARDS):
+            raise PolicyError("xcsh ARM64 container grants are invalid")
+        scale_sets = scale_sets.copy()
+        scale_sets.pop(XCSH_ARM64_CONTAINER_PROFILE)
     expected_scale_sets = expected_arc_scale_sets(repository)
     candidate_contract = (
         repository == XCSH_REPOSITORY
@@ -529,6 +652,9 @@ class PolicyError(ValueError):
 
 def benchmark_trust_guard_is_allowed(repository, relative, job_id, route_label, guard):
     """Require the generic same-repository guard for direct restricted routes."""
+    if route_label == XCSH_ARM64_CONTAINER_LABEL:
+        expected = XCSH_ARM64_CONTAINER_GUARDS.get((repository, relative, job_id))
+        return expected is not None and guard == expected
     if route_label == "gitops-terraform":
         expected_events = {
             (".github/workflows/terraform-deploy.yml", "deploy"): "push",
@@ -1303,6 +1429,124 @@ def validate_job(_repository, workflow, job, spec, _default_profile, _routes):
     return errors
 
 
+def allows_xcsh_arm64_signing(repository, relative, job_id, job, workflow):
+    """Authorize only the release job in the protected xcsh reusable workflow."""
+    on = workflow_on(workflow)
+    condition = job.get("if")
+    return (
+        repository == XCSH_REPOSITORY
+        and relative == XCSH_ARM64_SIGNING_WORKFLOW
+        and job_id == "sign-arm64"
+        and isinstance(on, dict)
+        and set(on) == {"workflow_call"}
+        and job.get("runs-on") == XCSH_ARM64_SIGNING_ROUTE
+        and job.get("environment") == "release"
+        and job.get("permissions", workflow.get("permissions"))
+        == {
+            "actions": "read",
+            "contents": "read",
+        }
+        and isinstance(condition, str)
+        and " ".join(condition.split()) == XCSH_ARM64_SIGNING_GUARD
+    )
+
+
+def allows_xcsh_intel_signing(repository, key, job, workflow):
+    """Authorize the guarded Intel signing route in the pinned release controller."""
+    on = workflow_on(workflow)
+    condition = job.get("if")
+    route = job.get("runs-on")
+    return (
+        repository == XCSH_REPOSITORY
+        and key == XCSH_INTEL_SIGNING_JOB
+        and isinstance(on, dict)
+        and set(on) == {"workflow_call"}
+        and isinstance(route, str)
+        and " ".join(route.split()) == XCSH_INTEL_SIGNING_ROUTE
+        and job.get("environment") == "release"
+        and job.get("permissions", workflow.get("permissions"))
+        == {"actions": "read", "contents": "read"}
+        and isinstance(condition, str)
+        and " ".join(condition.split()) == XCSH_INTEL_SIGNING_GUARD
+    )
+
+
+def allows_xcsh_read_only_mac(repository, relative, job_id, job, workflow):
+    """Authorize each dedicated Mac runner job with its exact read-only guard."""
+    jobs = {
+        (XCSH_ARM64_VERIFY_WORKFLOW, "verify"): (
+            XCSH_ARM64_SIGNING_ROUTE,
+            "workflow_call",
+            XCSH_ARM64_VERIFY_GUARD,
+            {"actions": "read", "contents": "read"},
+        ),
+        (XCSH_X64_CI_WORKFLOW, "run"): (
+            XCSH_X64_ROUTE,
+            "workflow_call",
+            XCSH_X64_CI_GUARD,
+            {"contents": "read"},
+        ),
+    }
+    contract = jobs.get((relative, job_id))
+    if repository != XCSH_REPOSITORY or contract is None:
+        return False
+    route, trigger, guard, permissions = contract
+    on = workflow_on(workflow)
+    condition = job.get("if")
+    accepted_guards = {guard}
+    if relative == XCSH_X64_CI_WORKFLOW:
+        accepted_guards.add(XCSH_X64_TRUSTED_IMAGE_GUARD)
+    return (
+        isinstance(on, dict)
+        and set(on) == {trigger}
+        and not (on[trigger] or {}).get("secrets")
+        and job.get("runs-on") == route
+        and "environment" not in job
+        and "secrets" not in job
+        and not re.search(r"secrets\s*[.\[]", json.dumps(job), re.IGNORECASE)
+        and job.get("permissions", workflow.get("permissions")) == permissions
+        and isinstance(condition, str)
+        and " ".join(condition.split()) in accepted_guards
+    )
+
+
+def allows_xcsh_arm64_mdm(repository, key, job, workflow):
+    """Authorize the exact release and qualification routes to the MDM guest."""
+    if repository != XCSH_REPOSITORY or key not in XCSH_ARM64_MDM_JOBS:
+        return False
+    on = workflow_on(workflow)
+    condition = job.get("if")
+    route = job.get("runs-on")
+    if (
+        not isinstance(on, dict)
+        or not isinstance(condition, str)
+        or not isinstance(route, str)
+        or job.get("permissions", workflow.get("permissions")) != {"contents": "read"}
+        or "secrets" in job
+        or any(secret_references(value) for _, value in walk(job))
+    ):
+        return False
+    if key == XCSH_ARM64_MDM_RELEASE:
+        release_routes = {XCSH_ARM64_MDM_RELEASE_ROUTE, XCSH_ARM64_MDM_LABEL}
+        push = on.get("push")
+        return (
+            isinstance(push, dict)
+            and push.get("tags") == ["v*"]
+            and " ".join(route.split()) in release_routes
+            and " ".join(condition.split()) == XCSH_ARM64_MDM_RELEASE_GUARD
+            and job.get("environment") == "release"
+        )
+    pull_request = on.get("pull_request")
+    return (
+        set(on) == {"pull_request"}
+        and isinstance(pull_request, dict)
+        and pull_request.get("branches") == ["main"]
+        and route == XCSH_ARM64_MDM_LABEL
+        and " ".join(condition.split()) == XCSH_ARM64_MDM_QUALIFICATION_GUARD
+        and "environment" not in job
+    )
+
+
 # pylint: disable-next=too-many-locals
 def inventory(root, repository, policy, default_profile, routes):
     """Inventory jobs whose exact route is authorized by repository policy.
@@ -1330,6 +1574,44 @@ def inventory(root, repository, policy, default_profile, routes):
             if "uses" in job:
                 validate_reusable_runner_inputs(job, routes, default_profile, repository)  # fmt: skip
             runs_on = scoped_route_label(repository, relative, job_id, job.get("runs-on"))  # fmt: skip
+            key = (relative, job_id)
+            if (
+                key == XCSH_INTEL_SIGNING_JOB
+                and isinstance(runs_on, str)
+                and "xcsh-imac-release" in runs_on
+            ):
+                if not allows_xcsh_intel_signing(repository, key, job, workflow):
+                    message = "unapproved Intel signing runner or source guard"
+                    raise PolicyError(f"{relative}/{job_id}: {message}")
+                actual[key] = workflow
+                continue
+            if (
+                key in XCSH_ARM64_MDM_JOBS
+                and isinstance(runs_on, str)
+                and XCSH_ARM64_MDM_LABEL in runs_on
+            ):
+                if not allows_xcsh_arm64_mdm(repository, key, job, workflow):
+                    raise PolicyError(
+                        f"{relative}/{job_id}: unapproved MDM guest route or source guard"
+                    )
+                actual[key] = workflow
+                continue
+            if isinstance(runs_on, dict):
+                approved = allows_xcsh_arm64_signing(
+                    repository,
+                    relative,
+                    job_id,
+                    job,
+                    workflow,
+                )
+                if not approved and not allows_xcsh_read_only_mac(
+                    repository, relative, job_id, job, workflow
+                ):
+                    raise PolicyError(
+                        f"{relative}/{job_id}: unapproved runner group or source guard"
+                    )
+                actual[(relative, job_id)] = workflow
+                continue
             identity = (repository, relative, job_id)
             dynamic_route_labels = trusted_dynamic_route_labels(
                 repository,
@@ -1659,6 +1941,24 @@ def validate(findings, root, repository, policy_path, governance_path):
     latest_allowed = permitted_latest
     findings = [item for item in findings if not latest_allowed(item, root, repository)]
     if repository_routes["kind"] == "arc":
+        if repository == XCSH_REPOSITORY:
+            for approved_job in sorted(XCSH_RESTRICTED_MAC_JOBS & actual):
+                matched = []
+                for finding in findings:
+                    ident = finding.get("ident") if isinstance(finding, dict) else None
+                    if ident != "self-hosted-runner":
+                        continue
+                    locations = finding.get("locations")
+                    if isinstance(locations, list) and len(locations) == 1:
+                        workflow, job, route = normalize_location(locations[0])
+                        if (workflow, job) == approved_job and route == [
+                            "jobs",
+                            job,
+                            "runs-on",
+                        ]:
+                            matched.append(finding)
+                if len(matched) == 1:
+                    findings.remove(matched[0])
         if findings:
             raise PolicyError(
                 "unexpected Zizmor finding for internally validated ARC scalar routes: "
