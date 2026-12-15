@@ -117,6 +117,22 @@ XCSH_INTEL_SIGNING_ROUTE = (
     "|| 'macos-26-intel' }}"
 )
 XCSH_ARM64_VERIFY_WORKFLOW = ".github/workflows/macos-release-verification.yml"
+XCSH_ACTION_REPOSITORY = "f5-sales-demo/xcsh-action"
+XCSH_ACTION_IMAC_WORKFLOW = ".github/workflows/macos-imac-ci.yml"
+XCSH_ACTION_IMAC_JOBS = {
+    "test-arm64": "ARM64",
+    "validate-arm64": "ARM64",
+    "validate-x64": "X64",
+}
+XCSH_ACTION_IMAC_GUARD = (
+    "github.repository == 'f5-sales-demo/xcsh-action' && "
+    "((github.ref == 'refs/heads/main' && "
+    "github.workflow_ref == 'f5-sales-demo/xcsh-action/.github/workflows/ci.yml@refs/heads/main' && "
+    "(github.event_name == 'push' || github.event_name == 'workflow_dispatch')) || "
+    "(github.event_name == 'pull_request' && "
+    "github.event.pull_request.head.repo.full_name == github.repository && "
+    "startsWith(github.workflow_ref, 'f5-sales-demo/xcsh-action/.github/workflows/ci.yml@refs/pull/')))"
+)
 XCSH_X64_CI_WORKFLOW = ".github/workflows/macos-x64-ci.yml"
 XCSH_X64_ROUTE = {"group": "xcsh-imac-x64", "labels": "xcsh-imac-x64"}
 XCSH_ARM64_VERIFY_GUARD = (
@@ -1487,10 +1503,24 @@ def allows_xcsh_read_only_mac(repository, relative, job_id, job, workflow):
             {"contents": "read"},
         ),
     }
-    contract = jobs.get((relative, job_id))
-    if repository != XCSH_REPOSITORY or contract is None:
-        return False
-    route, trigger, guard, permissions = contract
+    if repository == XCSH_ACTION_REPOSITORY:
+        if relative != XCSH_ACTION_IMAC_WORKFLOW:
+            return False
+        arch = XCSH_ACTION_IMAC_JOBS.get(job_id)
+        if arch is None:
+            return False
+        workflow_env = json.dumps(workflow.get("env"))
+        if re.search(r"secrets\s*[.\[]", workflow_env, re.IGNORECASE):
+            return False
+        route: object = {"group": "xcsh-action-imac", "labels": ["xcsh-action", arch]}
+        trigger = "workflow_call"
+        guard = XCSH_ACTION_IMAC_GUARD
+        permissions = {"contents": "read"}
+    else:
+        contract = jobs.get((relative, job_id))
+        if repository != XCSH_REPOSITORY or contract is None:
+            return False
+        route, trigger, guard, permissions = contract
     on = workflow_on(workflow)
     condition = job.get("if")
     accepted_guards = {guard}
@@ -1941,24 +1971,30 @@ def validate(findings, root, repository, policy_path, governance_path):
     latest_allowed = permitted_latest
     findings = [item for item in findings if not latest_allowed(item, root, repository)]
     if repository_routes["kind"] == "arc":
+        restricted_mac_jobs = set()
         if repository == XCSH_REPOSITORY:
-            for approved_job in sorted(XCSH_RESTRICTED_MAC_JOBS & actual):
-                matched = []
-                for finding in findings:
-                    ident = finding.get("ident") if isinstance(finding, dict) else None
-                    if ident != "self-hosted-runner":
-                        continue
-                    locations = finding.get("locations")
-                    if isinstance(locations, list) and len(locations) == 1:
-                        workflow, job, route = normalize_location(locations[0])
-                        if (workflow, job) == approved_job and route == [
-                            "jobs",
-                            job,
-                            "runs-on",
-                        ]:
-                            matched.append(finding)
-                if len(matched) == 1:
-                    findings.remove(matched[0])
+            restricted_mac_jobs = XCSH_RESTRICTED_MAC_JOBS
+        elif repository == XCSH_ACTION_REPOSITORY:
+            restricted_mac_jobs = {
+                (XCSH_ACTION_IMAC_WORKFLOW, job) for job in XCSH_ACTION_IMAC_JOBS
+            }
+        for approved_job in sorted(restricted_mac_jobs & actual):
+            matched = []
+            for finding in findings:
+                ident = finding.get("ident") if isinstance(finding, dict) else None
+                if ident != "self-hosted-runner":
+                    continue
+                locations = finding.get("locations")
+                if isinstance(locations, list) and len(locations) == 1:
+                    workflow, job, route = normalize_location(locations[0])
+                    if (workflow, job) == approved_job and route == [
+                        "jobs",
+                        job,
+                        "runs-on",
+                    ]:
+                        matched.append(finding)
+            if len(matched) == 1:
+                findings.remove(matched[0])
         if findings:
             raise PolicyError(
                 "unexpected Zizmor finding for internally validated ARC scalar routes: "
