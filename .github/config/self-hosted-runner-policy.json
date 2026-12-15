@@ -75,6 +75,16 @@
     }
   },
   "arc_attestations": {
+    "xcsh-container-build-arm64": {
+      "label": "xcsh-container-build-arm64",
+      "runner_profile": "container-build-arm64",
+      "image": "ghcr.io/f5-sales-demo/self-hosted-runner@sha256:ea973bbd064fe2331664a6f8e3d4bb3edd8b28793b39d08fbe51db247d9f61fb",
+      "vm_size": "m7g.4xlarge",
+      "cpu_limit": 4,
+      "memory_limit_bytes": 12884901888,
+      "docker_socket": true,
+      "repositories": ["f5-sales-demo/xcsh"]
+    },
     "terraform-provider-xcsh-d8": {
       "label": "managed-socketless",
       "runner_profile": "socketless",
@@ -147,6 +157,18 @@
     }
   },
   "restricted_routes": {
+    "xcsh-container-build-arm64": [
+      {
+        "repository": "f5-sales-demo/xcsh",
+        "workflow": ".github/workflows/container.yml",
+        "job": "container-build-arm64"
+      },
+      {
+        "repository": "f5-sales-demo/xcsh",
+        "workflow": ".github/workflows/container.yml",
+        "job": "publish-ghcr-arm64"
+      }
+    ],
     "terraform-provider-xcsh-compute": [
       {
         "repository": "f5-sales-demo/terraform-provider-xcsh",
@@ -468,6 +490,12 @@
       }
     },
     "f5-sales-demo/xcsh": {
+      ".github/workflows/macos-release-signing.yml": {
+        "sign-intel": {
+          "runs_on": "macos-26-intel",
+          "reason": "Intel release signing requires hosted Intel macOS"
+        }
+      },
       ".github/workflows/zig-cache-prime.yml": {
         "prime": {
           "runs_on": "matrix",
@@ -504,12 +532,12 @@
         "create-release": {
           "runs_on": "macos-15",
           "runs_on_alternatives": ["macos-26", "xcode-27", "macos-26-intel"],
-          "reason": "immutable release assembly verifies signed Apple assets on native macOS"
+          "reason": "legacy macOS release publisher during the isolated verification rollout"
         },
         "update-homebrew": {
           "runs_on": "macos-15",
           "runs_on_alternatives": ["macos-26", "xcode-27", "macos-26-intel"],
-          "reason": "Homebrew cask publication verifies signed Apple release assets on macOS"
+          "reason": "legacy macOS Homebrew publisher during the socketless rollout"
         },
         "verify-macos-pkg": {
           "runs_on": "matrix",
@@ -603,7 +631,7 @@
       ".github/workflows/release-github-backfill.yml": {
         "backfill": {
           "runs_on": "macos-latest",
-          "reason": "immutable GitHub release recovery verifies signed Apple assets on native macOS"
+          "reason": "legacy macOS backfill publisher during the isolated verification rollout"
         }
       },
       ".github/workflows/spoofed-version-drift.yml": {
@@ -1573,6 +1601,11 @@
             "label": "xcsh-container-build",
             "profile": "container-build",
             "image": "ghcr.io/f5-sales-demo/self-hosted-runner@sha256:2ad97a7dfa9e240e81b4771af9b9a47c1c48d89f5cd3d8449cdd46fccb879cc0"
+          },
+          "container-build-arm64": {
+            "label": "xcsh-container-build-arm64",
+            "profile": "container-build",
+            "image": "ghcr.io/f5-sales-demo/self-hosted-runner@sha256:ea973bbd064fe2331664a6f8e3d4bb3edd8b28793b39d08fbe51db247d9f61fb"
           },
           "compute": {
             "label": "xcsh-compute",
