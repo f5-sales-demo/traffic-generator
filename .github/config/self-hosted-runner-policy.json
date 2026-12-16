@@ -490,6 +490,12 @@
       }
     },
     "f5-sales-demo/xcsh": {
+      ".github/workflows/super-linter.yml": {
+        "linked-issue": {
+          "runs_on": "ubuntu-latest",
+          "reason": "read-only linked-issue and exact merge-group validation for xcsh"
+        }
+      },
       ".github/workflows/macos-release-signing.yml": {
         "sign-intel": {
           "runs_on": "macos-26-intel",
