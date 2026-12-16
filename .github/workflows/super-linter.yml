@@ -5,24 +5,26 @@ on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened]
+  merge_group:
+    branches: [main]
+    types: [checks_requested]
 
 permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.event.merge_group.head_sha }}
   cancel-in-progress: true
 
 jobs:
   linked-issue:
-    if: >-
-      github.repository == 'f5-sales-demo/xcsh' &&
-      github.event.pull_request.head.repo.full_name == github.repository
+    if: github.repository == 'f5-sales-demo/xcsh'
     name: ${{ github.repository == 'f5-sales-demo/xcsh' && 'Check linked issues' || 'xcsh linked issue (not applicable)' }}
-    runs-on: ${{ github.repository == 'f5-sales-demo/xcsh' && 'xcsh-socketless' || 'managed-socketless' }}
+    runs-on: ${{ github.repository == 'f5-sales-demo/xcsh' && 'ubuntu-latest' || 'managed-socketless' }}
     permissions:
-      pull-requests: read # inspect linked issues or authenticated release metadata
+      contents: read # verify the original commit of a generated release bump
+      pull-requests: read # resolve the queue entry and linked issues
     steps:
-      - name: Check this pull request's linked issues
+      - name: Verify linked issue or authenticated automation
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           RELEASE_AUTOMATION_LOGIN: ${{ vars.RELEASE_AUTOMATION_LOGIN }}
@@ -30,8 +32,52 @@ jobs:
         with:
           script: |
             const { owner, repo } = context.repo;
-            const pull = context.payload.pull_request;
-            const number = pull.number;
+            const group = context.payload.merge_group;
+            let pull = context.payload.pull_request;
+            let number = pull?.number;
+            if (context.eventName === "merge_group") {
+              const headRef = /^refs\/heads\/gh-readonly-queue\/(.+)\/pr-([1-9]\d*)-([0-9a-f]{40})$/.exec(group?.head_ref);
+              if (context.payload.action !== "checks_requested" || !headRef ||
+                  context.ref !== group.head_ref || context.sha !== group.head_sha ||
+                  !/^[0-9a-f]{40}$/.test(group.head_sha) ||
+                  group.base_ref !== `refs/heads/${headRef[1]}` ||
+                  group.base_sha !== headRef[3]) {
+                throw new Error("Cannot identify the requested merge-group commit and base.");
+              }
+              number = Number(headRef[2]);
+            }
+            if (!Number.isSafeInteger(number) || number <= 0) {
+              throw new Error("Cannot identify the pull request.");
+            }
+            const result = await github.graphql(
+              `query($owner: String!, $repo: String!, $number: Int!, $queued: Boolean!) {
+                repository(owner: $owner, name: $repo) {
+                  pullRequest(number: $number) {
+                    closingIssuesReferences(first: 1) { nodes { number } }
+                    mergeQueueEntry @include(if: $queued) {
+                      position
+                      baseCommit { oid }
+                      headCommit { oid }
+                    }
+                  }
+                }
+              }`,
+              { owner, repo, number, queued: Boolean(group) },
+            );
+            const pr = result.repository.pullRequest;
+            if (group) {
+              const entry = pr?.mergeQueueEntry;
+              if (entry?.position !== 1 ||
+                  entry.headCommit?.oid !== group.head_sha ||
+                  entry.baseCommit?.oid !== group.base_sha) {
+                throw new Error(`PR #${number} is no longer bound to this merge-group SHA and base.`);
+              }
+              ({ data: pull } = await github.rest.pulls.get({ owner, repo, pull_number: number }));
+              if (pull.state !== "open" || pull.base?.repo?.full_name !== `${owner}/${repo}` ||
+                  `refs/heads/${pull.base.ref}` !== group.base_ref) {
+                throw new Error(`PR #${number} is no longer open against the requested merge-group base.`);
+              }
+            }
             const configuredRenovateId = process.env.RENOVATE_GITHUB_APP_BOT_ID;
             const renovateId = /^[1-9]\d*$/.test(configuredRenovateId ?? "") &&
               Number.isSafeInteger(Number(configuredRenovateId))
@@ -53,28 +99,29 @@ jobs:
               /^chore: bump version to v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/,
             );
             const generatedRelease =
-              Boolean(branchMatch && titleMatch) &&
+              Boolean(branchMatch) &&
               pull.head?.repo?.full_name === `${owner}/${repo}` &&
               Boolean(process.env.RELEASE_AUTOMATION_LOGIN) &&
-              pull.user?.login === process.env.RELEASE_AUTOMATION_LOGIN &&
-              pull.body?.startsWith("Automated release PR generated by ") &&
-              pull.body.includes("scripts/release.ts") &&
-              branchMatch?.slice(1).join(".") === titleMatch?.slice(1).join(".");
+              pull.user?.login === process.env.RELEASE_AUTOMATION_LOGIN;
             if (generatedRelease) {
+              if (!pull.body?.startsWith("Automated release PR generated by ") ||
+                  !pull.body.includes("scripts/release.ts") ||
+                  branchMatch.slice(1).join(".") !== titleMatch?.slice(1).join(".")) {
+                throw new Error(`Generated release PR #${number} has invalid release metadata.`);
+              }
+              if (group) {
+                const { data: bump } = await github.rest.git.getCommit({
+                  owner, repo, commit_sha: pull.head.sha,
+                });
+                if (bump.parents.length !== 1 || bump.parents[0].sha !== group.base_sha ||
+                    bump.tree.sha !== group.head_commit?.tree_id) {
+                  throw new Error(`Generated release PR #${number} must be regenerated from queue base ${group.base_sha}.`);
+                }
+              }
               core.info(`PR #${number} is authenticated generated release v${branchMatch.slice(1).join(".")}; linked-issue policy is satisfied.`);
               return;
             }
-            const result = await github.graphql(
-              `query($owner: String!, $repo: String!, $number: Int!) {
-                repository(owner: $owner, name: $repo) {
-                  pullRequest(number: $number) {
-                    closingIssuesReferences(first: 1) { nodes { number } }
-                  }
-                }
-              }`,
-              { owner, repo, number },
-            );
-            const linked = result.repository.pullRequest.closingIssuesReferences.nodes;
+            const linked = pr.closingIssuesReferences.nodes;
             if (linked.length === 0) {
               core.setFailed("Pull request must link a GitHub issue. Add 'Closes #123' to the PR description or link an issue from the sidebar.");
             } else {
@@ -87,10 +134,11 @@ jobs:
     # Canonical rollouts run the same required checks as other pull requests.
     if: >-
       always() &&
-      github.repository != 'f5-sales-demo/xcsh'
+      github.repository != 'f5-sales-demo/xcsh' &&
+      github.event_name == 'pull_request'
     # No `secrets:` — least privilege. The reusable uses only the automatic
     # GITHUB_TOKEN, so passing repository secrets would over-provision it.
-    uses: f5-sales-demo/docs-control/.github/workflows/super-linter.yml@c63d33cbd706f1c497e5ea1b37ed7b949b8e5f00
+    uses: f5-sales-demo/docs-control/.github/workflows/super-linter.yml@bbd86e521e3a75f12281b2b17a3e4b13fdce635e
     with:
       rust_edition: ${{ github.repository == 'f5-sales-demo/xcsh' && '2024' || '2021' }}
       classify_xc_minimum_configs: ${{ github.repository == 'f5-sales-demo/terraform-provider-xcsh' }}
@@ -98,21 +146,13 @@ jobs:
       container_build_runner_label: ${{ github.repository == 'f5-sales-demo/xcsh' && 'xcsh-container-build' || 'managed-container-build' }}
     permissions:
       contents: read # checkout repository content in the reusable workflow
-      packages: read # pull lint tooling from GitHub Packages
-      statuses: write # publish the lint status context
-      pull-requests: write # annotate pull requests with lint results
 
   lint-xcsh:
     name: lint
-    needs: linked-issue
-    # Canonical rollouts run the same required checks as other pull requests.
-    if: >-
-      always() &&
-      github.repository == 'f5-sales-demo/xcsh' &&
-      needs.linked-issue.result == 'success'
+    if: github.repository == 'f5-sales-demo/xcsh'
     # No `secrets:` — least privilege. The reusable uses only the automatic
     # GITHUB_TOKEN, so passing repository secrets would over-provision it.
-    uses: f5-sales-demo/docs-control/.github/workflows/super-linter.yml@c63d33cbd706f1c497e5ea1b37ed7b949b8e5f00
+    uses: f5-sales-demo/docs-control/.github/workflows/super-linter.yml@bbd86e521e3a75f12281b2b17a3e4b13fdce635e
     with:
       rust_edition: ${{ github.repository == 'f5-sales-demo/xcsh' && '2024' || '2021' }}
       classify_xc_minimum_configs: ${{ github.repository == 'f5-sales-demo/terraform-provider-xcsh' }}
@@ -120,6 +160,3 @@ jobs:
       container_build_runner_label: ${{ github.repository == 'f5-sales-demo/xcsh' && 'xcsh-container-build' || 'managed-container-build' }}
     permissions:
       contents: read # checkout repository content in the reusable workflow
-      packages: read # pull lint tooling from GitHub Packages
-      statuses: write # publish the lint status context
-      pull-requests: write # annotate pull requests with lint results

@@ -91,6 +91,7 @@ CONTAINER_ROUTE_EXPRESSION = (
 )
 ARC_SOCKET_EXPR = "${{ inputs.socketless_runner_label || 'managed-socketless' }}"
 BUILD_EXPR = "${{ inputs.container_build_runner_label || 'managed-container-build' }}"
+XCSH_LINKED_ISSUE_ROUTE = "${{ github.repository == 'f5-sales-demo/xcsh' && 'ubuntu-latest' || 'managed-socketless' }}"  # fmt: skip
 CANONICAL_SUPER_LINTER_INPUTS = {
     "socketless_runner_label": "${{ github.repository == 'f5-sales-demo/xcsh' && 'xcsh-socketless' || 'managed-socketless' }}",
     "container_build_runner_label": "${{ github.repository == 'f5-sales-demo/xcsh' && 'xcsh-container-build' || 'managed-container-build' }}",
@@ -279,15 +280,21 @@ REUSABLE_DEFINITION_ROUTES = {
     ),
     (".github/workflows/super-linter.yml", "trust-gate"): (
         "ubuntu-24.04",
-        ARC_SOCKET_EXPR,
+        "${{ github.repository == 'f5-sales-demo/xcsh' && (github.event_name == 'merge_group' || "
+        "(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) "
+        "&& 'ubuntu-latest' || inputs.socketless_runner_label || 'ubuntu-latest' }}",
     ),
     (".github/workflows/super-linter.yml", "lint"): (
         "container-build",
-        BUILD_EXPR,
+        "${{ github.repository == 'f5-sales-demo/xcsh' && (github.event_name == 'merge_group' || "
+        "(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) "
+        "&& 'ubuntu-24.04' || inputs.container_build_runner_label || 'ubuntu-24.04' }}",
     ),
     (".github/workflows/super-linter.yml", "shell-unit-tests"): (
         "ubuntu-24.04",
-        ARC_SOCKET_EXPR,
+        "${{ github.repository == 'f5-sales-demo/xcsh' && (github.event_name == 'merge_group' || "
+        "(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)) "
+        "&& 'ubuntu-latest' || inputs.socketless_runner_label || 'ubuntu-latest' }}",
     ),
 }
 
@@ -976,6 +983,9 @@ def canonical_caller_label(value, repository):
 def canonical_route_label(value, repository):
     value = tuple(value) if isinstance(value, list) else value
     value = canonical_caller_label(value, repository)
+    if value == XCSH_LINKED_ISSUE_ROUTE:
+        xcsh = repository == XCSH_REPOSITORY
+        return "ubuntu-latest" if xcsh else "managed-socketless"
     if value == DOCS_SOCKETLESS_ROUTE_EXPRESSION:
         return DOCS_SOCKETLESS_ROUTE_LABELS.get(repository, "managed-socketless")
     for label, expression in TRUSTED_COMPUTE_ROUTE_EXPRESSIONS.items():

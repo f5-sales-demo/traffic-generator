@@ -99,6 +99,13 @@ BUILD_EXPR = "${{ inputs.container_build_runner_label || 'managed-container-buil
 HOSTED_SOCKET_EXPR = "${{ inputs.socketless_runner_label || 'ubuntu-latest' }}"
 HOSTED_BUILD_EXPR = "${{ inputs.container_build_runner_label || 'ubuntu-24.04' }}"
 # fmt: off
+XCSH_LINKED_ISSUE_ROUTE = "${{ github.repository == 'f5-sales-demo/xcsh' && 'ubuntu-latest' || 'managed-socketless' }}"  # fmt: skip
+XCSH_UNTRUSTED_LINT = (
+    "github.repository == 'f5-sales-demo/xcsh' && (github.event_name == 'merge_group' || "
+    "(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository))"
+)
+XCSH_HOSTED_SOCKET_EXPR = f"${{{{ {XCSH_UNTRUSTED_LINT} && 'ubuntu-latest' || inputs.socketless_runner_label || 'ubuntu-latest' }}}}"  # fmt: skip
+XCSH_HOSTED_BUILD_EXPR = f"${{{{ {XCSH_UNTRUSTED_LINT} && 'ubuntu-24.04' || inputs.container_build_runner_label || 'ubuntu-24.04' }}}}"  # fmt: skip
 CANONICAL_SUPER_LINTER_INPUTS = {
     "socketless_runner_label": "${{ github.repository == 'f5-sales-demo/xcsh' && 'xcsh-socketless' || 'managed-socketless' }}",
     "container_build_runner_label": "${{ github.repository == 'f5-sales-demo/xcsh' && 'xcsh-container-build' || 'managed-container-build' }}",
@@ -933,6 +940,9 @@ def grant_identity(grant):
 
 def canonical_caller_label(value, repository):
     """Resolve the exact governed caller expression for the repository under audit."""
+    if value == XCSH_LINKED_ISSUE_ROUTE:
+        xcsh = repository == XCSH_REPOSITORY
+        return "ubuntu-latest" if xcsh else "managed-socketless"
     for name, expression in CANONICAL_SUPER_LINTER_INPUTS.items():
         if value != expression:
             continue
@@ -948,8 +958,14 @@ def canonical_route_label(value, repository):
     """Resolve only exact governed scalar or fork-safe compute expressions."""
     value = tuple(value) if isinstance(value, list) else value
     value = canonical_caller_label(value, repository)
-    if value in {HOSTED_SOCKET_EXPR, HOSTED_BUILD_EXPR}:
-        return "ubuntu-latest" if value == HOSTED_SOCKET_EXPR else "ubuntu-24.04"
+    hosted_super_linter_labels = {
+        HOSTED_SOCKET_EXPR: "ubuntu-latest",
+        XCSH_HOSTED_SOCKET_EXPR: "ubuntu-latest",
+        HOSTED_BUILD_EXPR: "ubuntu-24.04",
+        XCSH_HOSTED_BUILD_EXPR: "ubuntu-24.04",
+    }
+    if value in hosted_super_linter_labels:
+        return hosted_super_linter_labels[value]
     if value == RELEASE_CHAIN_LINKED_ISSUE_ROUTE_EXPRESSION:
         if repository in RELEASE_CHAIN_REPOSITORIES:
             return "ubuntu-latest"
