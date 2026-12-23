@@ -9,48 +9,73 @@ on:
     branches: [main]
     types: [checks_requested]
 
-permissions: {}
+permissions: {
+}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.event.merge_group.head_sha }}
+  group: >-
+    ${{ github.workflow }}-${{ github.event.pull_request.number
+    || github.event.merge_group.head_sha }}
   cancel-in-progress: true
 
 jobs:
   linked-issue:
     if: github.repository == 'f5-sales-demo/xcsh'
-    name: ${{ github.repository == 'f5-sales-demo/xcsh' && 'Check linked issues' || 'xcsh linked issue (not applicable)' }}
-    runs-on: ${{ github.repository == 'f5-sales-demo/xcsh' && 'ubuntu-latest' || 'managed-socketless' }}
+    name: >-
+      ${{ github.repository == 'f5-sales-demo/xcsh'
+      && 'Check linked issues' || 'xcsh linked issue (not applicable)' }}
+    runs-on: >-
+      ${{ github.repository == 'f5-sales-demo/xcsh'
+      && 'ubuntu-latest' || 'managed-socketless' }}
     permissions:
       contents: read # verify the original commit of a generated release bump
       pull-requests: read # resolve the queue entry and linked issues
     steps:
       - name: Verify linked issue or authenticated automation
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        # v9.0.0
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         env:
+          LINKED_ISSUE_TOKEN: ${{ github.token }}
           RELEASE_AUTOMATION_LOGIN: ${{ vars.RELEASE_AUTOMATION_LOGIN }}
           RENOVATE_GITHUB_APP_BOT_ID: ${{ vars.RENOVATE_GITHUB_APP_BOT_ID }}
         with:
+          retries: 2
+          retry-exempt-status-codes: 400,401,403,404,422
           script: |
             const { owner, repo } = context.repo;
             const group = context.payload.merge_group;
             let pull = context.payload.pull_request;
             let number = pull?.number;
             if (context.eventName === "merge_group") {
-              const headRef = /^refs\/heads\/gh-readonly-queue\/(.+)\/pr-([1-9]\d*)-([0-9a-f]{40})$/.exec(group?.head_ref);
+              const queueRef =
+                /^refs\/heads\/gh-readonly-queue\/(.+)\/pr-([1-9]\d*)-([0-9a-f]{40})$/;
+              const headRef = queueRef.exec(group?.head_ref);
               if (context.payload.action !== "checks_requested" || !headRef ||
-                  context.ref !== group.head_ref || context.sha !== group.head_sha ||
+                  context.ref !== group.head_ref ||
+                  context.sha !== group.head_sha ||
                   !/^[0-9a-f]{40}$/.test(group.head_sha) ||
                   group.base_ref !== `refs/heads/${headRef[1]}` ||
                   group.base_sha !== headRef[3]) {
-                throw new Error("Cannot identify the requested merge-group commit and base.");
+                throw new Error(
+                  "Cannot identify the requested merge-group commit and base.",
+                );
               }
               number = Number(headRef[2]);
             }
             if (!Number.isSafeInteger(number) || number <= 0) {
               throw new Error("Cannot identify the pull request.");
             }
-            const result = await github.graphql(
-              `query($owner: String!, $repo: String!, $number: Int!, $queued: Boolean!) {
+            // Keep the budget in the retry plugin. A per-request budget
+            // can make Octokit retry an exempt HTTP status with zero delay.
+            const api = getOctokit(process.env.LINKED_ISSUE_TOKEN, {
+              request: { retries: null },
+              retry: { retries: 2 },
+            });
+            const result = await api.graphql(
+              `query(
+                $owner: String!, $repo: String!,
+                $number: Int!, $queued: Boolean!
+              ) {
                 repository(owner: $owner, name: $repo) {
                   pullRequest(number: $number) {
                     closingIssuesReferences(first: 1) { nodes { number } }
@@ -70,12 +95,21 @@ jobs:
               if (entry?.position !== 1 ||
                   entry.headCommit?.oid !== group.head_sha ||
                   entry.baseCommit?.oid !== group.base_sha) {
-                throw new Error(`PR #${number} is no longer bound to this merge-group SHA and base.`);
+                throw new Error(
+                  `PR #${number} is no longer bound to this ` +
+                  "merge-group SHA and base.",
+                );
               }
-              ({ data: pull } = await github.rest.pulls.get({ owner, repo, pull_number: number }));
-              if (pull.state !== "open" || pull.base?.repo?.full_name !== `${owner}/${repo}` ||
+              ({ data: pull } = await api.rest.pulls.get({
+                owner, repo, pull_number: number,
+              }));
+              if (pull.state !== "open" ||
+                  pull.base?.repo?.full_name !== `${owner}/${repo}` ||
                   `refs/heads/${pull.base.ref}` !== group.base_ref) {
-                throw new Error(`PR #${number} is no longer open against the requested merge-group base.`);
+                throw new Error(
+                  `PR #${number} is no longer open against the requested ` +
+                  "merge-group base.",
+                );
               }
             }
             const configuredRenovateId = process.env.RENOVATE_GITHUB_APP_BOT_ID;
@@ -89,14 +123,21 @@ jobs:
               renovateId !== null &&
               pull.user?.id === renovateId;
             if (authenticatedRenovate) {
-              core.info(`PR #${number} is authenticated as the configured Renovate App bot ID ${renovateId}; linked-issue policy is satisfied.`);
+              core.info(
+                `PR #${number} is authenticated as the configured ` +
+                `Renovate App bot ID ${renovateId}; ` +
+                "linked-issue policy is satisfied.",
+              );
               return;
             }
             const branchMatch = pull.head?.ref?.match(
               /^release\/v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/,
             );
             const titleMatch = pull.title?.match(
-              /^chore: bump version to v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/,
+              new RegExp(
+                "^chore: bump version to v" +
+                  /(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.source,
+              ),
             );
             const generatedRelease =
               Boolean(branchMatch) &&
@@ -104,32 +145,51 @@ jobs:
               Boolean(process.env.RELEASE_AUTOMATION_LOGIN) &&
               pull.user?.login === process.env.RELEASE_AUTOMATION_LOGIN;
             if (generatedRelease) {
-              if (!pull.body?.startsWith("Automated release PR generated by ") ||
+              const releaseBodyPrefix = "Automated release PR generated by ";
+              if (!pull.body?.startsWith(releaseBodyPrefix) ||
                   !pull.body.includes("scripts/release.ts") ||
-                  branchMatch.slice(1).join(".") !== titleMatch?.slice(1).join(".")) {
-                throw new Error(`Generated release PR #${number} has invalid release metadata.`);
+                  branchMatch.slice(1).join(".") !==
+                    titleMatch?.slice(1).join(".")) {
+                throw new Error(
+                  `Generated release PR #${number} has invalid release ` +
+                  "metadata.",
+                );
               }
               if (group) {
-                const { data: bump } = await github.rest.git.getCommit({
+                const { data: bump } = await api.rest.git.getCommit({
                   owner, repo, commit_sha: pull.head.sha,
                 });
-                if (bump.parents.length !== 1 || bump.parents[0].sha !== group.base_sha ||
+                if (bump.parents.length !== 1 ||
+                    bump.parents[0].sha !== group.base_sha ||
                     bump.tree.sha !== group.head_commit?.tree_id) {
-                  throw new Error(`Generated release PR #${number} must be regenerated from queue base ${group.base_sha}.`);
+                  throw new Error(
+                    `Generated release PR #${number} must be regenerated ` +
+                    `from queue base ${group.base_sha}.`,
+                  );
                 }
               }
-              core.info(`PR #${number} is authenticated generated release v${branchMatch.slice(1).join(".")}; linked-issue policy is satisfied.`);
+              const version = branchMatch.slice(1).join(".");
+              core.info(
+                `PR #${number} is authenticated generated release ` +
+                `v${version}; ` +
+                "linked-issue policy is satisfied.",
+              );
               return;
             }
             const linked = pr.closingIssuesReferences.nodes;
             if (linked.length === 0) {
-              core.setFailed("Pull request must link a GitHub issue. Add 'Closes #123' to the PR description or link an issue from the sidebar.");
+              core.setFailed(
+                "Pull request must link a GitHub issue. Add 'Closes #123' to " +
+                "the PR description or link an issue from the sidebar.",
+              );
             } else {
               core.info(`PR #${number} links issue #${linked[0].number}`);
             }
 
   lint:
-    name: ${{ github.repository == 'f5-sales-demo/xcsh' && 'legacy lint (not applicable)' || 'lint' }}
+    name: >-
+      ${{ github.repository == 'f5-sales-demo/xcsh'
+      && 'legacy lint (not applicable)' || 'lint' }}
     needs: linked-issue
     # Canonical rollouts run the same required checks as other pull requests.
     if: >-
@@ -138,25 +198,43 @@ jobs:
       github.event_name == 'pull_request'
     # No `secrets:` — least privilege. The reusable uses only the automatic
     # GITHUB_TOKEN, so passing repository secrets would over-provision it.
-    uses: f5-sales-demo/docs-control/.github/workflows/super-linter.yml@cf720cfdaec6d665dc59bf2643fb79ba5644dbd8
+    uses: f5-sales-demo/docs-control/.github/workflows/super-linter.yml@d4f29134a521456ad73956d43e560bba0201e8a4
     with:
-      rust_edition: ${{ github.repository == 'f5-sales-demo/xcsh' && '2024' || '2021' }}
-      classify_xc_minimum_configs: ${{ github.repository == 'f5-sales-demo/terraform-provider-xcsh' }}
-      socketless_runner_label: ${{ github.repository == 'f5-sales-demo/xcsh' && 'xcsh-socketless' || 'managed-socketless' }}
-      container_build_runner_label: ${{ github.repository == 'f5-sales-demo/xcsh' && 'xcsh-container-build' || 'managed-container-build' }}
+      rust_edition: >-
+        ${{ github.repository == 'f5-sales-demo/xcsh'
+        && '2024' || '2021' }}
+      classify_xc_minimum_configs: >-
+        ${{ github.repository
+        == 'f5-sales-demo/terraform-provider-xcsh' }}
+      socketless_runner_label: >-
+        ${{ github.repository == 'f5-sales-demo/xcsh'
+        && 'xcsh-socketless' || 'managed-socketless' }}
+      container_build_runner_label: >-
+        ${{ github.repository == 'f5-sales-demo/xcsh'
+        && 'xcsh-container-build' || 'managed-container-build' }}
     permissions:
-      contents: read # checkout repository content in the reusable workflow
+      # Checkout repository content in the reusable workflow.
+      contents: read
 
   lint-xcsh:
     name: lint
     if: github.repository == 'f5-sales-demo/xcsh'
     # No `secrets:` — least privilege. The reusable uses only the automatic
     # GITHUB_TOKEN, so passing repository secrets would over-provision it.
-    uses: f5-sales-demo/docs-control/.github/workflows/super-linter.yml@cf720cfdaec6d665dc59bf2643fb79ba5644dbd8
+    uses: f5-sales-demo/docs-control/.github/workflows/super-linter.yml@d4f29134a521456ad73956d43e560bba0201e8a4
     with:
-      rust_edition: ${{ github.repository == 'f5-sales-demo/xcsh' && '2024' || '2021' }}
-      classify_xc_minimum_configs: ${{ github.repository == 'f5-sales-demo/terraform-provider-xcsh' }}
-      socketless_runner_label: ${{ github.repository == 'f5-sales-demo/xcsh' && 'xcsh-socketless' || 'managed-socketless' }}
-      container_build_runner_label: ${{ github.repository == 'f5-sales-demo/xcsh' && 'xcsh-container-build' || 'managed-container-build' }}
+      rust_edition: >-
+        ${{ github.repository == 'f5-sales-demo/xcsh'
+        && '2024' || '2021' }}
+      classify_xc_minimum_configs: >-
+        ${{ github.repository
+        == 'f5-sales-demo/terraform-provider-xcsh' }}
+      socketless_runner_label: >-
+        ${{ github.repository == 'f5-sales-demo/xcsh'
+        && 'xcsh-socketless' || 'managed-socketless' }}
+      container_build_runner_label: >-
+        ${{ github.repository == 'f5-sales-demo/xcsh'
+        && 'xcsh-container-build' || 'managed-container-build' }}
     permissions:
-      contents: read # checkout repository content in the reusable workflow
+      # Checkout repository content in the reusable workflow.
+      contents: read

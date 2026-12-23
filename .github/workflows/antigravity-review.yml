@@ -27,7 +27,7 @@ concurrency:
 jobs:
   review:
     if: vars.ANTIGRAVITY_REVIEW_ENABLED == 'true'
-    uses: f5-sales-demo/docs-control/.github/workflows/antigravity-review.yml@02de9f811af97d90ce3e761d267bf875a41d36c8
+    uses: f5-sales-demo/docs-control/.github/workflows/antigravity-review.yml@d4f29134a521456ad73956d43e560bba0201e8a4
     with:
       pr_number: ${{ inputs.pr_number }}
       expected_base_sha: ${{ inputs.expected_base_sha }}
